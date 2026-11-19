@@ -1,4 +1,8 @@
 #include <QTest>
+
+#include <cmath>
+#include <limits>
+
 #include "VideoEffects.h"
 
 namespace {
@@ -42,6 +46,8 @@ class TestEffects : public QObject {
     QVERIFY(effects.contains("Sepia"));
     QVERIFY(effects.contains("Grayscale"));
     QVERIFY(effects.contains("Invert"));
+    QVERIFY(effects.contains("Film Grain"));
+    QVERIFY(effects.contains("Flicker"));
     QVERIFY(VideoEffects::isKnownEffect("Blur"));
     QVERIFY(!VideoEffects::isKnownEffect("Nonexistent"));
     QVERIFY(!VideoEffects::isKnownEffect(""));
@@ -80,6 +86,64 @@ class TestEffects : public QObject {
     const int corner = qRed(reinterpret_cast<const QRgb*>(out.constScanLine(0))[0]);
     QVERIFY(center > 200);
     QVERIFY(corner < center);
+  }
+
+  void clampParamsEnforcesSpecRanges() {
+    // Way out of range clamps to spec max, not UB via int casts.
+    const QVariantMap blurParams = VideoEffects::clampParams(
+        QStringLiteral("Blur"), QVariantMap{{QStringLiteral("radius"), 1e9}});
+    QCOMPARE(blurParams.value(QStringLiteral("radius")).toDouble(), 5.0);
+    // Non-finite input falls back to the spec default.
+    const QVariantMap cc = VideoEffects::clampParams(
+        QStringLiteral("Color Correction"),
+        QVariantMap{{QStringLiteral("contrast"), std::numeric_limits<double>::infinity()}});
+    QCOMPARE(cc.value(QStringLiteral("contrast")).toDouble(), 1.2);
+    // Unknown parameters pass through untouched.
+    const QVariantMap unknown = VideoEffects::clampParams(
+        QStringLiteral("Blur"), QVariantMap{{QStringLiteral("mystery"), 123.0}});
+    QCOMPARE(unknown.value(QStringLiteral("mystery")).toDouble(), 123.0);
+    // apply() must not crash or produce garbage on insane params.
+    const QImage out = VideoEffects::apply(testCard(), QStringLiteral("Blur"),
+                                           QVariantMap{{QStringLiteral("radius"), 1e9}});
+    QCOMPARE(out.size(), testCard().size());
+  }
+
+  void animatedEffectsAdvanceWithTime() {
+    const QImage src = testCard();
+    for (const QString& name : {QStringLiteral("Glitch"), QStringLiteral("Film Grain"),
+                                QStringLiteral("Flicker")}) {
+      const QImage t0 = VideoEffects::apply(src, name, {}, 0.0);
+      const QImage t1 = VideoEffects::apply(src, name, {}, 0.3);
+      QCOMPARE(t0.size(), src.size());
+      QCOMPARE(t1.size(), src.size());
+      QVERIFY2(!imagesEqual(t0, t1), qPrintable(name + QStringLiteral(" is static over time")));
+    }
+  }
+
+  void partialIntensityGrayscaleIsNotRedBiased() {
+    QImage img(1, 1, QImage::Format_RGB32);
+    img.setPixel(0, 0, qRgb(200, 100, 40));
+    const QImage out = VideoEffects::apply(
+        img, QStringLiteral("Grayscale"), QVariantMap{{QStringLiteral("intensity"), 0.5}});
+    const QRgb px = out.pixel(0, 0);
+    // Blend each channel toward luma independently; channels must differ.
+    QVERIFY(qRed(px) != qGreen(px));
+    QVERIFY(qGreen(px) != qBlue(px));
+  }
+
+  void effectTypeMappingIsStable() {
+    QCOMPARE(VideoEffects::effectType(QString()), 0);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Nonexistent")), 0);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Blur")), 1);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Color Correction")), 2);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Sharpen")), 3);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Vignette")), 4);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Glitch")), 5);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Sepia")), 6);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Grayscale")), 7);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Invert")), 8);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Film Grain")), 9);
+    QCOMPARE(VideoEffects::effectType(QStringLiteral("Flicker")), 10);
   }
 };
 

@@ -6,15 +6,19 @@ A modern desktop video editor built with **C++17**, **Qt 6 (QML)**, and **FFmpeg
 
 - **Project Bin** — import (file dialog, multi-select, or drag-and-drop from the
   file manager), search, thumbnails, remove/clear, undo/redo
-- **Library** — video effects (Blur, Color Correction, Sharpen, Vignette, Glitch;
+- **Library** — video effects (Blur, Color Correction, Sharpen, Vignette, Glitch,
+  Sepia, Grayscale, Invert, Film Grain, Flicker;
   double-click to apply to the timeline selection), audio/transition catalogs
 - **Timeline** — drag-and-drop insert, reorder, trim in/out points, split at
   playhead (`S`), per-clip titles, V1 sequence + V2 overlay (PiP) lanes,
   A1 audio bed (drag to move, split at playhead, attach at playhead,
   per-clip gain/mute/fades, detach from V1),
   transitions (Cross Dissolve, Dip to Black), audio waveforms
+- **Realtime GPU effects** — effects render on the monitor at playback speed
+  via Qt Quick shaders (time-aware: Glitch tears, Film Grain crackle and
+  Flicker all animate during playback and match the exported render)
 - **Monitor** — playback with transforms (scale/rotation), volume, sequence
-  auto-advance with preloaded decoder, effect/title preview, clip indicator;
+  auto-advance with preloaded decoder, GPU effect/title preview, clip indicator;
   audio-only files play as black video with sound
 - **Export** — timeline to MP4 (H.264 + AAC, 30 fps) with progress and cancel;
   honors trims, effects, titles, transitions, V1/V2 overlays, A1 bed mix,
@@ -57,6 +61,7 @@ cmake --install build --prefix /usr/local
 
 | Keys | Action |
 | ---- | ------ |
+| `M` | Add marker at playhead (timeline focused) |
 | `Space` | Play / pause (sequence-aware) |
 | `S` | Split selected clip at playhead (timeline focused) |
 | `Home` / `End` | Go to start / end |

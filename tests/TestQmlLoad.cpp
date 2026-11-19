@@ -115,6 +115,7 @@ class TestQmlLoad : public QObject {
     QObject* saveDialog = root->findChild<QObject*>(QStringLiteral("saveProjectDialog"));
     QObject* openDialog = root->findChild<QObject*>(QStringLiteral("openProjectDialog"));
     QObject* exportDialog = root->findChild<QObject*>(QStringLiteral("exportDialog"));
+    QObject* exportFileDialog = root->findChild<QObject*>(QStringLiteral("exportFileDialog"));
     QObject* exportProgress = root->findChild<QObject*>(QStringLiteral("exportProgressDialog"));
     QObject* unsaved = root->findChild<QObject*>(QStringLiteral("unsavedChangesDialog"));
     QObject* about = root->findChild<QObject*>(QStringLiteral("aboutDialog"));
@@ -122,6 +123,7 @@ class TestQmlLoad : public QObject {
     QVERIFY2(saveDialog, "saveProjectDialog missing");
     QVERIFY2(openDialog, "openProjectDialog missing");
     QVERIFY2(exportDialog, "exportDialog missing");
+    QVERIFY2(exportFileDialog, "exportFileDialog missing");
     QVERIFY2(exportProgress, "exportProgressDialog missing");
     QVERIFY2(unsaved, "unsavedChangesDialog missing");
     QVERIFY2(about, "aboutDialog missing");
@@ -138,12 +140,12 @@ class TestQmlLoad : public QObject {
     QCOMPARE(fileDialog->property("fileMode").toInt(), 0);
     QCOMPARE(openDialog->property("fileMode").toInt(), 0);
     QCOMPARE(saveDialog->property("fileMode").toInt(), 2);
-    QCOMPARE(exportDialog->property("fileMode").toInt(), 2);
+    QCOMPARE(exportFileDialog->property("fileMode").toInt(), 2);
     QVERIFY(!fileDialog->property("nameFilters").toStringList().isEmpty());
     QVERIFY(!saveDialog->property("nameFilters").toStringList().isEmpty());
-    QVERIFY(!exportDialog->property("nameFilters").toStringList().isEmpty());
+    QVERIFY(!exportFileDialog->property("nameFilters").toStringList().isEmpty());
     QVERIFY(!saveDialog->property("defaultSuffix").toString().isEmpty());
-    QVERIFY(!exportDialog->property("defaultSuffix").toString().isEmpty());
+    QVERIFY(!exportFileDialog->property("defaultSuffix").toString().isEmpty());
 
     // Export progress dialog: modal, non-auto-close (blocks input mid-export).
     QVERIFY(exportProgress->property("modal").toBool());

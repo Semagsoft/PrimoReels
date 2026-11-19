@@ -168,7 +168,7 @@ Rectangle {
                   : ""
             color: "#888888"
             font.pointSize: 9
-            anchors.horizontalCenter: parent.horizontalCenter
+            Layout.alignment: Qt.AlignHCenter
             visible: timelineEngine.exportQueueCount === 0
         }
     }

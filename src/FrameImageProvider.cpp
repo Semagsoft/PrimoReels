@@ -19,7 +19,7 @@ QImage FrameImageProvider::requestImage(const QString& id,
     QString effect;
     QVariantMap params;
     const QImage current = m_engine->currentFrameWithEffect(&effect, &params);
-    frame = VideoEffects::apply(current, effect, params);
+    frame = VideoEffects::apply(current, effect, params, m_engine->position());
   }
   if (frame.isNull()) {
     frame = QImage(1, 1, QImage::Format_ARGB32);

@@ -105,6 +105,30 @@ QString TimelineEngine::activeEffect() const {
   return m_activeEffect;
 }
 
+int TimelineEngine::currentEffectType() const {
+  QMutexLocker locker(&m_dataMutex);
+  return VideoEffects::effectType(m_activeEffect);
+}
+
+QVariantList TimelineEngine::currentEffectParamValues() const {
+  // Resolved p0..p3 in effectParamSpecs() order, defaults for missing or
+  // out-of-range keys — exactly what the GPU preview shader consumes.
+  QMutexLocker locker(&m_dataMutex);
+  const QString effect = m_activeEffect;
+  const QVariantMap clamped = VideoEffects::clampParams(effect, m_activeEffectParams);
+  QVariantList out;
+  const QVector<EffectParamSpec> specs = VideoEffects::effectParamSpecs(effect);
+  for (int i = 0; i < 4; ++i) {
+    if (i < specs.size()) {
+      const EffectParamSpec& spec = specs[i];
+      out.append(clamped.value(spec.name, spec.def).toDouble());
+    } else {
+      out.append(0.0);
+    }
+  }
+  return out;
+}
+
 int TimelineEngine::thumbVersion() const {
   QMutexLocker locker(&m_dataMutex);
   return m_thumbVersion;
@@ -128,6 +152,7 @@ void TimelineEngine::loadMedia(const QString& filePath) {
   {
     QMutexLocker locker(&m_dataMutex);
     m_activeEffect.clear();
+    m_activeEffectParams.clear();
   }
   // Preview intent: leave sequence mode (pause() alone preserves it now).
   // playSequenceFrom() re-arms the sequence state after this returns.
@@ -422,6 +447,7 @@ void TimelineEngine::playSequenceFrom(int index) {
   {
     QMutexLocker locker(&m_dataMutex);
     m_activeEffect = clip.value(QStringLiteral("effect")).toString();
+    m_activeEffectParams = clip.value(QStringLiteral("effectParams")).toMap();
   }
   m_pendingSeek = m_seqStart;
   m_hasPendingSeek = true;
@@ -572,6 +598,10 @@ void TimelineEngine::addExportJob(const QVariantList& clips,
                                   double volume,
                                   const QVariantMap& settings) {
   if (clips.isEmpty() || outputPath.isEmpty()) {
+    // Preserve the pre-queue behavior: report synchronously so callers can
+    // surface the problem immediately.
+    emit failed(clips.isEmpty() ? QStringLiteral("Nothing to export: the timeline is empty.")
+                                : QStringLiteral("Nothing to export: no destination selected."));
     return;
   }
   ExportJob job;
@@ -650,6 +680,7 @@ void TimelineEngine::processNextExportJob() {
   int start = m_exportQueueIndex + 1;
   for (int i = start; i < m_exportQueue.size(); ++i) {
     if (m_exportQueue[i].state == ExportJob::Pending) {
+      const bool wasRunning = m_exportQueueRunning;
       m_exportQueueIndex = i;
       ExportJob& job = m_exportQueue[i];
       job.state = ExportJob::Running;
@@ -658,14 +689,26 @@ void TimelineEngine::processNextExportJob() {
       job.warningMessage.clear();
       m_exportQueueRunning = true;
       emit exportQueueChanged();
+      if (!wasRunning) {
+        emit isExportingChanged();
+      }
+      emit exportProgressChanged();
       m_exportThread.requestExport(job.clips, job.outputPath, job.volume, job.settings);
       return;
     }
   }
   // No more pending jobs: queue is done.
-  m_exportQueueRunning = false;
-  m_exportQueueIndex = -1;
-  emit exportQueueChanged();
+  if (m_exportQueueRunning) {
+    m_exportQueueRunning = false;
+    m_exportQueueIndex = -1;
+    emit exportQueueChanged();
+    emit isExportingChanged();
+    emit exportProgressChanged();
+  } else {
+    m_exportQueueRunning = false;
+    m_exportQueueIndex = -1;
+    emit exportQueueChanged();
+  }
 }
 
 void TimelineEngine::onExportProgress(double doneSeconds, double totalSeconds) {
@@ -678,6 +721,7 @@ void TimelineEngine::onExportProgress(double doneSeconds, double totalSeconds) {
   if (!qFuzzyCompare(job.progress, progress)) {
     job.progress = progress;
     emit exportQueueChanged();
+    emit exportProgressChanged();
   }
 }
 
@@ -686,10 +730,12 @@ void TimelineEngine::onExportFinished(const QString& outputPath) {
     return;
   }
   ExportJob& job = m_exportQueue[m_exportQueueIndex];
-  job.state = ExportJob::Completed;
-  job.progress = 1.0;
   job.warningMessage.clear();
-  m_exportQueueRunning = false;
+  job.progress = 1.0;
+  // Leave m_exportQueueRunning alone: processNextExportJob() below settles
+  // the state (chains directly into the next job and keeps running, or
+  // clears it and emits isExportingChanged()).
+  job.state = ExportJob::Completed;
   emit exportQueueChanged();
   emit exportSucceeded(outputPath);
   // Start the next job.
@@ -703,7 +749,9 @@ void TimelineEngine::onExportFailed(const QString& message) {
   ExportJob& job = m_exportQueue[m_exportQueueIndex];
   job.state = ExportJob::Failed;
   job.errorMessage = message;
-  m_exportQueueRunning = false;
+  // Same settlement chain as onExportFinished(): processNextExportJob()
+  // clears m_exportQueueRunning and emits isExportingChanged() when the
+  // queue drains, or chains into the next job.
   emit exportQueueChanged();
   emit failed(message);
   // Start the next job.
@@ -1716,11 +1764,14 @@ void TimelineEngine::setClipEffectParam(int index, const QString& paramName, dou
   }
   QVariantMap clip = m_timelineClips.at(index).toMap();
   QVariantMap params = ClipUtils::clipEffectParams(clip);
+  const QVariantMap clampedMap = VideoEffects::clampParams(
+      clip.value(QStringLiteral("effect")).toString(), QVariantMap{{paramName, value}});
+  const double clamped = clampedMap.value(paramName, value).toDouble();
   const double prev = ClipUtils::clipEffectParam(clip, paramName, 0.0);
-  if (qFuzzyCompare(prev + 1.0, value + 1.0)) {
+  if (qFuzzyCompare(prev + 1.0, clamped + 1.0)) {
     return;
   }
-  params.insert(paramName, value);
+  params.insert(paramName, clamped);
   pushHistory();
   clip.insert(QStringLiteral("effectParams"), params);
   m_timelineClips[index] = clip;
@@ -1743,14 +1794,16 @@ void TimelineEngine::setClipEffectParams(int index, const QVariantMap& params) {
   if (clip.value(QStringLiteral("effect")).toString().isEmpty()) {
     return;
   }
-  clip.insert(QStringLiteral("effectParams"), params);
+  clip.insert(QStringLiteral("effectParams"),
+              VideoEffects::clampParams(clip.value(QStringLiteral("effect")).toString(), params));
+  const QVariantMap clampedParams = clip.value(QStringLiteral("effectParams")).toMap();
   m_timelineClips[index] = clip;
   syncModels();
   emit timelineClipsChanged();
   if (clip.value(QStringLiteral("path")).toString() == m_currentSource) {
     {
       QMutexLocker locker(&m_dataMutex);
-      m_activeEffectParams = params;
+      m_activeEffectParams = clampedParams;
     }
     refreshPreview();
   }
@@ -2007,9 +2060,11 @@ bool TimelineEngine::drainPendingLoad() {
   const double savedSeek = m_pendingSeek;
   const bool savedHasSeek = m_hasPendingSeek;
   QString savedEffect;
+  QVariantMap savedParams;
   {
     QMutexLocker locker(&m_dataMutex);
     savedEffect = m_activeEffect;
+    savedParams = m_activeEffectParams;
   }
   const double savedSeqStart = m_seqStart;
   const double savedSeqEnd = m_seqEnd;
@@ -2027,6 +2082,9 @@ bool TimelineEngine::drainPendingLoad() {
     // when the pending load matches the armed sequence clip.
     if (!savedEffect.isEmpty()) {
       m_activeEffect = savedEffect;
+      m_activeEffectParams = savedParams;
+    } else {
+      m_activeEffectParams.clear();
     }
   }
   m_seqStart = savedSeqStart;

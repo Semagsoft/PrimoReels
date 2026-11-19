@@ -919,9 +919,13 @@ bool ExportThread::runExport(const QVariantList& clips,
     if (overlayHeld.isNull()) {
       return base;
     }
-    QImage pip =
-        toOutputSize(VideoEffects::apply(overlayHeld, ClipUtils::clipEffect(cover)), outW, outH)
-            .scaledToWidth(std::max(16, outW * 35 / 100), Qt::SmoothTransformation);
+    // Scale to PiP size first, then filter — applying the effect at full
+    // resolution before downscaling would burn output-size CPU for nothing.
+    const QImage overlayScaled =
+        overlayHeld.scaledToWidth(std::max(16, outW * 35 / 100), Qt::SmoothTransformation);
+    const QImage pip =
+        VideoEffects::apply(overlayScaled, ClipUtils::clipEffect(cover),
+                            ClipUtils::clipEffectParams(cover), target);
     QPainter painter(&base);
     painter.drawImage(outW - pip.width() - 12, outH - pip.height() - 12, pip);
     return base;
@@ -1009,7 +1013,8 @@ bool ExportThread::runExport(const QVariantList& clips,
             break;
           }
           const QImage frame =
-              drawTitle(VideoEffects::apply(held, effect, ClipUtils::clipEffectParams(clip))
+              drawTitle(VideoEffects::apply(held, effect, ClipUtils::clipEffectParams(clip),
+                                            target)
                             .convertToFormat(QImage::Format_RGB32),
                         clip.value(QStringLiteral("title")).toString(), outW, outH);
           if (!encodeRgbFrame(frame)) {
@@ -1070,11 +1075,13 @@ bool ExportThread::runExport(const QVariantList& clips,
               break;
             }
             const QImage frameA = drawTitle(
-                toOutputSize(VideoEffects::apply(heldA, effect, ClipUtils::clipEffectParams(clip)),
+                toOutputSize(VideoEffects::apply(heldA, effect, ClipUtils::clipEffectParams(clip),
+                                                 tA),
                              outW, outH),
                 clip.value(QStringLiteral("title")).toString(), outW, outH);
             const QImage frameB = drawTitle(
-                toOutputSize(VideoEffects::apply(heldB, effectB, ClipUtils::clipEffectParams(next)),
+                toOutputSize(VideoEffects::apply(heldB, effectB, ClipUtils::clipEffectParams(next),
+                                                 tB),
                              outW, outH),
                 next.value(QStringLiteral("title")).toString(), outW, outH);
             const double t = (blendCount <= 1) ? 1.0 : k / (blendCount - 1.0);

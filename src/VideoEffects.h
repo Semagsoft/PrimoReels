@@ -27,9 +27,19 @@ class VideoEffects {
   static bool isKnownEffect(const QString& name);
   static QImage apply(const QImage& frame,
                       const QString& effectName,
-                      const QVariantMap& params = {});
+                      const QVariantMap& params = {},
+                      // Source-local playback time in seconds; animated effects
+                      // (Glitch, Film Grain, Flicker) sample it. Static callers
+                      // may omit it (defaults to 0).
+                      double timeSeconds = 0.0);
   // Parameter specifications for an effect (empty list = no parameters).
   static QVector<EffectParamSpec> effectParamSpecs(const QString& effectName);
+  // Stable integer id used by the GPU preview shader (0 = none/unknown).
+  // Order must match the effectType branches in shaders/videoeffect.frag.
+  static int effectType(const QString& name);
+  // Clamp every known parameter to its spec min/max; unknown keys pass
+  // through unchanged. Non-finite values fall back to the spec default.
+  static QVariantMap clampParams(const QString& effectName, const QVariantMap& params);
 
  private:
   static QImage toRgb32(const QImage& frame);
@@ -37,7 +47,9 @@ class VideoEffects {
   static QImage colorCorrect(const QImage& frame, const QVariantMap& params);
   static QImage sharpen(const QImage& frame, const QVariantMap& params);
   static QImage vignette(const QImage& frame, const QVariantMap& params);
-  static QImage glitch(const QImage& frame, const QVariantMap& params);
+  static QImage glitch(const QImage& frame, const QVariantMap& params, double timeSeconds);
+  static QImage filmGrain(const QImage& frame, const QVariantMap& params, double timeSeconds);
+  static QImage flicker(const QImage& frame, const QVariantMap& params, double timeSeconds);
   static QImage sepia(const QImage& frame, const QVariantMap& params);
   static QImage grayscale(const QImage& frame, const QVariantMap& params);
   static QImage invert(const QImage& frame, const QVariantMap& params);

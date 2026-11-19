@@ -49,8 +49,24 @@ QStringList VideoEffects::availableEffects() {
       QStringLiteral("Blur"),      QStringLiteral("Color Correction"),
       QStringLiteral("Sharpen"),   QStringLiteral("Vignette"),
       QStringLiteral("Glitch"),    QStringLiteral("Sepia"),
-      QStringLiteral("Grayscale"), QStringLiteral("Invert")};
+      QStringLiteral("Grayscale"), QStringLiteral("Invert"),
+      QStringLiteral("Film Grain"), QStringLiteral("Flicker")};
   return effects;
+}
+
+int VideoEffects::effectType(const QString& name) {
+  // Keep in sync with the effectType branches in shaders/videoeffect.frag.
+  if (name == QLatin1String("Blur")) return 1;
+  if (name == QLatin1String("Color Correction")) return 2;
+  if (name == QLatin1String("Sharpen")) return 3;
+  if (name == QLatin1String("Vignette")) return 4;
+  if (name == QLatin1String("Glitch")) return 5;
+  if (name == QLatin1String("Sepia")) return 6;
+  if (name == QLatin1String("Grayscale")) return 7;
+  if (name == QLatin1String("Invert")) return 8;
+  if (name == QLatin1String("Film Grain")) return 9;
+  if (name == QLatin1String("Flicker")) return 10;
+  return 0;
 }
 
 bool VideoEffects::isKnownEffect(const QString& name) {
@@ -73,36 +89,66 @@ QImage VideoEffects::toRgb32(const QImage& frame) {
   return frame.convertToFormat(QImage::Format_RGB32);
 }
 
+QVariantMap VideoEffects::clampParams(const QString& effectName, const QVariantMap& params) {
+  const QVector<EffectParamSpec> specs = effectParamSpecs(effectName);
+  if (specs.isEmpty()) {
+    return params;
+  }
+  QVariantMap out = params;
+  for (const EffectParamSpec& spec : specs) {
+    const QVariant v = out.value(spec.name);
+    if (!v.isValid()) {
+      continue;  // missing keys fall back to defaults at read time
+    }
+    double d = v.toDouble();
+    if (!std::isfinite(d)) {
+      d = spec.def;
+    }
+    d = std::clamp(d, spec.min, spec.max);
+    out.insert(spec.name, d);
+  }
+  return out;
+}
+
 QImage VideoEffects::apply(const QImage& frame,
                            const QString& effectName,
-                           const QVariantMap& params) {
+                           const QVariantMap& params,
+                           double timeSeconds) {
   if (frame.isNull() || effectName.isEmpty()) {
     return frame;
   }
   const QImage src = toRgb32(frame);
+  const QVariantMap p = clampParams(effectName, params);
+  const double t = std::isfinite(timeSeconds) ? std::max(0.0, timeSeconds) : 0.0;
   if (effectName == QLatin1String("Blur")) {
-    return blur(src, params);
+    return blur(src, p);
   }
   if (effectName == QLatin1String("Color Correction")) {
-    return colorCorrect(src, params);
+    return colorCorrect(src, p);
   }
   if (effectName == QLatin1String("Sharpen")) {
-    return sharpen(src, params);
+    return sharpen(src, p);
   }
   if (effectName == QLatin1String("Vignette")) {
-    return vignette(src, params);
+    return vignette(src, p);
   }
   if (effectName == QLatin1String("Glitch")) {
-    return glitch(src, params);
+    return glitch(src, p, t);
   }
   if (effectName == QLatin1String("Sepia")) {
-    return sepia(src, params);
+    return sepia(src, p);
   }
   if (effectName == QLatin1String("Grayscale")) {
-    return grayscale(src, params);
+    return grayscale(src, p);
   }
   if (effectName == QLatin1String("Invert")) {
-    return invert(src, params);
+    return invert(src, p);
+  }
+  if (effectName == QLatin1String("Film Grain")) {
+    return filmGrain(src, p, t);
+  }
+  if (effectName == QLatin1String("Flicker")) {
+    return flicker(src, p, t);
   }
   return frame;
 }
@@ -146,6 +192,18 @@ QVector<EffectParamSpec> VideoEffects::effectParamSpecs(const QString& effectNam
   if (effectName == QLatin1String("Invert")) {
     return {EffectParamSpec{QStringLiteral("intensity"), QStringLiteral("Invert intensity"), 0.0,
                             1.0, 1.0, 0.05}};
+  }
+  if (effectName == QLatin1String("Film Grain")) {
+    return {EffectParamSpec{QStringLiteral("amount"), QStringLiteral("Grain amount"), 0.0, 1.0, 0.3,
+                            0.05}};
+  }
+  if (effectName == QLatin1String("Flicker")) {
+    return {
+        EffectParamSpec{QStringLiteral("amount"), QStringLiteral("Flicker amount"), 0.0, 1.0, 0.15,
+                        0.05},
+        EffectParamSpec{QStringLiteral("frequency"), QStringLiteral("Flicker rate (Hz)"), 0.5, 20.0,
+                        8.0, 0.5},
+    };
   }
   return {};
 }
@@ -276,19 +334,42 @@ QImage VideoEffects::vignette(const QImage& frame, const QVariantMap& params) {
   return dst;
 }
 
-QImage VideoEffects::glitch(const QImage& frame, const QVariantMap& params) {
+// Cheap deterministic 32-bit hash (xorshift-style avalanche) used by the
+// animated effects. Same inputs always produce the same output, which is
+// what makes export deterministic and the CPU path match the GPU shader.
+namespace {
+quint32 hash32(quint32 v) {
+  v ^= v >> 13;
+  v *= 0x5bd1e995u;
+  v ^= v >> 15;
+  v *= 0x1b873593u;
+  v ^= v >> 16;
+  return v;
+}
+}  // namespace
+
+QImage VideoEffects::glitch(const QImage& frame, const QVariantMap& params, double timeSeconds) {
   const double intensity = param(params, QStringLiteral("intensity"), 0.5);
   const int w = frame.width();
   const int h = frame.height();
   QImage dst(frame.size(), QImage::Format_RGB32);
   const int shiftMax = static_cast<int>(std::lround(intensity * 12.0));
+  // Animation clock: effects tick at 4 Hz so the glitch pattern jumps in
+  // discrete, beat-like steps instead of smearing every frame.
+  const quint32 tick = static_cast<quint32>(std::floor(std::max(0.0, timeSeconds) * 4.0));
   for (int y = 0; y < h; ++y) {
     const QRgb* src = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
     QRgb* out = reinterpret_cast<QRgb*>(dst.scanLine(y));
     const int band = (y / 7) % 5;
-    const int shift = (band == 2) ? shiftMax : (band == 4 ? -shiftMax : 0);
-    const bool tear =
-        intensity > 0.0 && (y % static_cast<int>(37.0 * (1.0 - intensity * 0.8) + 1)) < 2;
+    const quint32 bandHash = hash32(static_cast<quint32>(band) * 2654435761u + tick * 2246822519u);
+    // Each 7-row band stays still most ticks, jumping +/- shiftMax otherwise.
+    int shift = 0;
+    if (bandHash % 100u < static_cast<quint32>(20.0 + intensity * 60.0)) {
+      shift = (bandHash & 0x100u) ? shiftMax : -shiftMax;
+    }
+    // Tear rows: narrow 2-row glitches sprinkled pseudo-randomly per tick.
+    const quint32 rowHash = hash32(static_cast<quint32>(y / 13) * 3266489917u ^ (tick + 7u));
+    const bool tear = intensity > 0.0 && rowHash % 100u < static_cast<quint32>(intensity * 22.0);
     for (int x = 0; x < w; ++x) {
       const int xs = std::clamp(x + shift, 0, w - 1);
       const int xr = std::clamp(x + static_cast<int>(3.0 * intensity), 0, w - 1);
@@ -298,6 +379,53 @@ QImage VideoEffects::glitch(const QImage& frame, const QVariantMap& params) {
         g = 255 - g;
       }
       out[x] = qRgb(qRed(src[xr]), g, qBlue(src[xb]));
+    }
+  }
+  return dst;
+}
+
+QImage VideoEffects::filmGrain(const QImage& frame, const QVariantMap& params, double timeSeconds) {
+  const double amount = param(params, QStringLiteral("amount"), 0.3);
+  const int w = frame.width();
+  const int h = frame.height();
+  QImage dst(frame.size(), QImage::Format_RGB32);
+  // Quantize the animation clock to ~12 hops per second so the grain
+  // crackles rather than interpolating.
+  const quint32 tick = static_cast<quint32>(std::floor(std::max(0.0, timeSeconds) * 12.0));
+  const int amp = static_cast<int>(std::lround(amount * 64.0));
+  for (int y = 0; y < h; ++y) {
+    const QRgb* src = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+    QRgb* out = reinterpret_cast<QRgb*>(dst.scanLine(y));
+    for (int x = 0; x < w; ++x) {
+      const quint32 n =
+          hash32(static_cast<quint32>(x) * 374761393u + static_cast<quint32>(y) * 668265263u +
+                 tick * 1442695041u);
+      const int noise = static_cast<int>(n % (2u * static_cast<quint32>(amp) + 1u)) - amp;
+      out[x] = qRgb(clamp8(qRed(src[x]) + noise), clamp8(qGreen(src[x]) + noise),
+                    clamp8(qBlue(src[x]) + noise));
+    }
+  }
+  return dst;
+}
+
+QImage VideoEffects::flicker(const QImage& frame, const QVariantMap& params, double timeSeconds) {
+  const double amount = param(params, QStringLiteral("amount"), 0.15);
+  const double frequency = param(params, QStringLiteral("frequency"), 8.0);
+  const int w = frame.width();
+  const int h = frame.height();
+  QImage dst(frame.size(), QImage::Format_RGB32);
+  // Phase-offset sine dips: 0.5+0.5*sin(...) is 0.5 at t=0 so the effect is
+  // visible from the very first frame.
+  const double phase =
+      0.5 + 0.5 * std::sin(6.283185307179586 * frequency * std::max(0.0, timeSeconds) + 1.0);
+  const double n = phase * phase * phase;  // sharpen the dips
+  const int delta = static_cast<int>(std::lround(amount * n * 255.0));
+  for (int y = 0; y < h; ++y) {
+    const QRgb* src = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+    QRgb* out = reinterpret_cast<QRgb*>(dst.scanLine(y));
+    for (int x = 0; x < w; ++x) {
+      out[x] = qRgb(clamp8(qRed(src[x]) - delta), clamp8(qGreen(src[x]) - delta),
+                    clamp8(qBlue(src[x]) - delta));
     }
   }
   return dst;
@@ -339,8 +467,11 @@ QImage VideoEffects::grayscale(const QImage& frame, const QVariantMap& params) {
       const int g0 = qGreen(src[x]);
       const int b0 = qBlue(src[x]);
       const int luma = (r0 * 30 + g0 * 59 + b0 * 11) / 100;
-      const int gray = clamp8(static_cast<int>(r0 + (luma - r0) * intensity));
-      out[x] = qRgb(gray, gray, gray);
+      // Blend each channel toward luma (matches the Sepia/Invert intensity
+      // model); the previous red-only computation tinted mid intensities.
+      out[x] = qRgb(clamp8(static_cast<int>(r0 + (luma - r0) * intensity)),
+                    clamp8(static_cast<int>(g0 + (luma - g0) * intensity)),
+                    clamp8(static_cast<int>(b0 + (luma - b0) * intensity)));
     }
   }
   return dst;

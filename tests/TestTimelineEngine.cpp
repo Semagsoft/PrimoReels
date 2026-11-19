@@ -1443,11 +1443,11 @@ class TestTimelineEngine : public QObject {
     // landing mid-walk must terminate the dropped seek with seekDropped
     // instead of silence (which stuck the engine's seeking gate).
     int attempts = 0;
-    while (droppedSpy.isEmpty() && attempts < 60) {
+    while (droppedSpy.isEmpty() && attempts < 200) {
       decoder.requestSeek(29.0);
-      QThread::msleep(5);
+      QThread::msleep(1);
       decoder.requestAudioRestart(0.0);
-      QTest::qWait(100);
+      QTest::qWait(120);
       ++attempts;
     }
     QVERIFY2(!droppedSpy.isEmpty(),

@@ -96,19 +96,58 @@ Rectangle {
             color: "#000000"
             border.color: "#2a2a2a"
 
+            // Frame + GPU effect layer share this holder's transform so the
+            // raw texture and the effect output stay pixel-aligned.
+            Item {
+                id: frameHolder
+                anchors.fill: parent
+                rotation: timelineEngine.clipRotation
+                transform: Scale {
+                    origin.x: frameHolder.width / 2
+                    origin.y: frameHolder.height / 2
+                    xScale: timelineEngine.clipScaleX
+                    yScale: timelineEngine.clipScaleY
+                }
+
                 VideoFrameItem {
                     id: videoPreview
                     anchors.fill: parent
                     engine: timelineEngine
                     sourceMode: false
-                    rotation: timelineEngine.clipRotation
-                    transform: Scale {
-                        origin.x: videoPreview.width / 2
-                        origin.y: videoPreview.height / 2
-                        xScale: timelineEngine.clipScaleX
-                        yScale: timelineEngine.clipScaleY
-                    }
+                    // The QML ShaderEffect below applies the effect on the GPU;
+                    // the item only paints the raw frame.
+                    paintEffects: false
                 }
+
+                // GPU effect layer: samples the raw frame and applies the
+                // selected effect (with its animated time uniform) on the
+                // render thread. hideSource keeps one visible result.
+                // Needs non-zero geometry to render its FBO; it sits under
+                // the effect layer, which is pixel-identical when opaque.
+                ShaderEffectSource {
+                    id: effectSource
+                    sourceItem: videoPreview
+                    hideSource: true
+                    live: true
+                    anchors.fill: videoPreview
+                }
+                ShaderEffect {
+                    id: effectLayer
+                    anchors.fill: videoPreview
+                    vertexShader: "qrc:/shaders/videoeffect.vert.qsb"
+                    fragmentShader: "qrc:/shaders/videoeffect.frag.qsb"
+                    property variant source: effectSource
+                    property real time: timelineEngine.position
+                    property var effectParams: timelineEngine.currentEffectParamValues
+                    property real p0: effectParams[0]
+                    property real p1: effectParams[1]
+                    property real p2: effectParams[2]
+                    property real p3: effectParams[3]
+                    property int effectType: timelineEngine.currentEffectType
+                    property vector2d sourceSize: Qt.vector2d(
+                        Math.max(1, videoPreview.width), Math.max(1, videoPreview.height))
+                }
+            }
 
             Text {
                 anchors.centerIn: parent
@@ -122,7 +161,7 @@ Rectangle {
                 color: "#c7c7c7"
                 horizontalAlignment: Text.AlignHCenter
                 font.pointSize: 12
-                visible: text.length > 0 && !videoPreview.visible
+                visible: text.length > 0 && !timelineEngine.frameAvailable
             }
 
             // Title overlay of the currently previewed timeline clip.

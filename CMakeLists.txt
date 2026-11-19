@@ -8,7 +8,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Multimedia QuickDialogs2)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Multimedia QuickDialogs2 ShaderTools)
 find_package(Threads REQUIRED)
 
 # Find FFmpeg packages (imported targets for robust include/link flags)
@@ -54,6 +54,15 @@ target_include_directories(PrimoReelsLib PUBLIC src)
 
 # Executable
 add_executable(PrimoReels src/main.cpp qml.qrc)
+# Compile GLSL effects to .qsb and embed as resources. Both the app and the
+# QML load test link the same generated shader module (the test instantiates
+# Main.qml offscreen, where a missing qsb would fail).
+qt6_add_shaders(PrimoReels "shaders"
+    PREFIX "/"
+    FILES
+        shaders/videoeffect.vert
+        shaders/videoeffect.frag
+)
 target_compile_options(PrimoReels PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(PrimoReels PRIVATE PrimoReelsLib)
 
@@ -72,20 +81,28 @@ install(FILES packaging/io.github.primoreels.metainfo.xml
 # the whole binary. Isolation matters under TSan: joining a finished QThread
 # corrupts this system's TSan thread registry (CHECK failed:
 # sanitizer_thread_registry.cpp), killing the process mid-suite — and with
-# TSAN exitcode=0 that death exits 0, so every test additionally requires
-# PASS_REGULAR_EXPRESSION "Totals:" to turn a killed suite into a failure.
+# TSAN exitcode=0 that death exits 0. In TSan builds we therefore require a
+# strict "0 failed" Totals: line as survival evidence (a killed suite prints
+# nothing; a failing suite prints N failed — both fail the regex). In normal
+# builds the exit code alone is authoritative and is strictly better: Qt
+# Test returns non-zero on failure, so no stderr/stdout sniffing is needed.
 function(primoreels_add_test NAME TARGET TIMEOUT LABELS)
+    if(PRIMOREELS_TSAN)
+        set(SURVIVE_CHECK PASS_REGULAR_EXPRESSION "Totals: [0-9]+ passed, 0 failed")
+    else()
+        set(SURVIVE_CHECK)
+    endif()
     if(PRIMOREELS_TESTS_ISOLATE_FUNCTIONS)
         foreach(fn ${ARGN})
             add_test(NAME "${NAME}.${fn}" COMMAND ${TARGET} ${fn})
             set_tests_properties("${NAME}.${fn}" PROPERTIES TIMEOUT ${TIMEOUT}
-                LABELS "${LABELS}" PASS_REGULAR_EXPRESSION "Totals:"
+                LABELS "${LABELS}" ${SURVIVE_CHECK}
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=dummy")
         endforeach()
     else()
         add_test(NAME ${NAME} COMMAND ${TARGET})
         set_tests_properties(${NAME} PROPERTIES TIMEOUT ${TIMEOUT}
-            LABELS "${LABELS}" PASS_REGULAR_EXPRESSION "Totals:"
+            LABELS "${LABELS}" ${SURVIVE_CHECK}
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_MEDIA_BACKEND=dummy")
     endif()
 endfunction()
@@ -122,8 +139,14 @@ if(BUILD_TESTING)
     add_executable(EffectTests tests/TestEffects.cpp)
     target_compile_options(EffectTests PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(EffectTests PRIVATE PrimoReelsLib Qt6::Test)
-    primoreels_add_test(EffectTests EffectTests 120 "unit" catalogMatchesLibrary passthroughCases eachEffectKeepsSizeAndChangesPixels tinyImagesDoNotCrash vignetteDarkensCorners)
+    primoreels_add_test(EffectTests EffectTests 120 "unit" catalogMatchesLibrary passthroughCases eachEffectKeepsSizeAndChangesPixels tinyImagesDoNotCrash vignetteDarkensCorners clampParamsEnforcesSpecRanges animatedEffectsAdvanceWithTime partialIntensityGrayscaleIsNotRedBiased effectTypeMappingIsStable)
     add_executable(QmlLoadTests tests/TestQmlLoad.cpp qml.qrc)
+    qt6_add_shaders(QmlLoadTests "shaders"
+        PREFIX "/"
+        FILES
+            shaders/videoeffect.vert
+            shaders/videoeffect.frag
+    )
     target_compile_options(QmlLoadTests PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(QmlLoadTests PRIVATE PrimoReelsLib Qt6::Test)
     primoreels_add_test(QmlLoadTests QmlLoadTests 120 "unit" mainWindow_loads mainWindow_interaction dialogs_existAndConfigured layout_saveRestoreReset timeline_dndRulerPlayhead timeline_a1Interactions library_catalogsAndTabs recentsAndTitle optionsDialog_appliesOnOk startupMode_loadsPreviousProject)

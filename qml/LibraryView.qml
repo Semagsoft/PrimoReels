@@ -58,6 +58,12 @@ Rectangle {
         if (name === "Invert") {
             return qsTr("Inverted colors");
         }
+        if (name === "Film Grain") {
+            return qsTr("Animated 35mm film grain");
+        }
+        if (name === "Flicker") {
+            return qsTr("Animated projector brightness flicker");
+        }
         return "";
     }
 

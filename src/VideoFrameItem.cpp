@@ -55,6 +55,19 @@ void VideoFrameItem::setSourceMode(bool sourceMode) {
   update();
 }
 
+bool VideoFrameItem::paintEffects() const {
+  return m_paintEffects;
+}
+
+void VideoFrameItem::setPaintEffects(bool paintEffects) {
+  if (m_paintEffects == paintEffects) {
+    return;
+  }
+  m_paintEffects = paintEffects;
+  emit paintEffectsChanged();
+  update();
+}
+
 void VideoFrameItem::onFrameChanged() {
   update();
 }
@@ -67,11 +80,15 @@ void VideoFrameItem::paint(QPainter* painter) {
   QImage frame;
   if (m_sourceMode) {
     frame = m_engine->sourceFrame();
-  } else {
+  } else if (m_paintEffects) {
     QString effect;
     QVariantMap params;
     const QImage current = m_engine->currentFrameWithEffect(&effect, &params);
-    frame = VideoEffects::apply(current, effect, params);
+    const double t = m_engine->position();
+    frame = VideoEffects::apply(current, effect, params, t);
+  } else {
+    // GPU path: draw the raw frame; the QML ShaderEffect applies the effect.
+    frame = m_engine->currentFrame();
   }
 
   if (frame.isNull()) {

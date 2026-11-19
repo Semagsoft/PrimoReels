@@ -37,7 +37,14 @@ Rules:
 
 - **Preview:** QML seek/load → `DecoderThread::requestOpen/Seek` →
   `MediaDecoder::open/getFrameAt` → `frameReady/loaded` →
-  `m_currentFrame` → `currentFrameChanged` → `image://preview/frame`.
+  `m_currentFrame` → `currentFrameChanged` → `image://preview/frame` (or
+  `VideoFrameItem`). In the Program Monitor the item paints the raw frame
+  (`paintEffects: false`) and a QML `ShaderEffect` samples it as a texture,
+  applying the active effect on the GPU with uniforms (`time` = playback
+  position/source-local seconds, `p0..p3` = resolved spec-order params,
+  `effectType` = `VideoEffects::effectType()`). `VideoFrameItem` keeps a
+  CPU fallback (`paintEffects: true`) for headless/testing use; export
+  applies the same effects on CPU with the same time base.
   Audio-only files open video-less (`hasVideo()==false`): the engine shows a
   black placeholder and drives the cursor from the wall clock while PCM
   flows through the normal audio path with per-clip effective gain.

@@ -46,6 +46,28 @@ jobs:
           QT_MEDIA_BACKEND: dummy
         run: ctest --test-dir build --output-on-failure -j2
 
+      - name: Startup smoke check
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_MEDIA_BACKEND: dummy
+        run: |
+          # The app runs an event loop forever when healthy; a startup
+          # failure (e.g. broken QML) exits on its own well before the
+          # timeout. Any exit code other than 124 means it died.
+          set +e
+          timeout --signal=TERM 8 ./build/PrimoReels > smoke.log 2>&1
+          code=$?
+          set -e
+          cat smoke.log
+          if [ "$code" -ne 124 ]; then
+            echo "::error::PrimoReels exited on its own before the timeout (code $code) — likely a startup failure"
+            exit 1
+          fi
+          if grep -iqE "failed to load component|Type .* unavailable" smoke.log; then
+            echo "::error::QML failed to load"
+            exit 1
+          fi
+
       - name: Install check
         run: |
           cmake --install build --prefix /tmp/stage
@@ -83,7 +105,8 @@ jobs:
       - name: QML lint
         run: |
           qmllint qml/Main.qml qml/TimelineView.qml qml/MonitorView.qml \
-            qml/LibraryView.qml qml/SourceMonitorView.qml qml/InspectorView.qml
+            qml/LibraryView.qml qml/SourceMonitorView.qml qml/InspectorView.qml \
+            qml/ExportQueueView.qml
 
       - name: Install clang tools
         run: |

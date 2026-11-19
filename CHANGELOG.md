@@ -4,6 +4,52 @@
 
 ### Added
 
+- Realtime GPU effect preview: the Program Monitor now applies effects via a
+  Qt Quick `ShaderEffect` (`shaders/videoeffect.vert/.frag`, compiled to
+  `.qsb` at build time) with a `time` uniform bound to the playback clock;
+  export renders the same effects on CPU with the same effect id/param spec
+  order (`VideoEffects::effectType`). CPU fallback painting is kept in
+  `VideoFrameItem` behind its `paintEffects` flag.
+- New animated effects: **Film Grain** (12 Hz crackle) and **Flicker**
+  (projector brightness dips, `frequency` Hz); **Glitch** is now time-driven
+  (4 Hz band jumps and tears). Effect time is source-local seconds, so
+  preview and export match frame-for-frame.
+- `VideoEffects::apply` accepts a `timeSeconds` argument; all effects are
+  clamped through `VideoEffects::clampParams` (spec min/max, non-finite →
+  default) on both the setter and apply paths.
+
+### Fixed
+
+- Effect params leaked across sequence auto-advance: `playSequenceFrom` /
+  `drainPendingLoad` armed the next clip's effect but kept the previous
+  clip's `m_activeEffectParams`; both now stash and restore the params pair.
+- Out-of-range effect params (e.g. `radius=1e9`) reached `static_cast<int>`
+  in effect kernels (UB); params are clamped to spec min/max everywhere.
+- Grayscale at partial intensity used the red channel only; now blends each
+  channel toward true luma.
+- Export V2 overlay: applies the overlay clip's effect params (previously
+  ignored) at PiP size instead of full output size; effect time is threaded
+  through transition blends as well.
+- `runtests.sh` treated the first argument as the build dir even when it was
+  a ctest option; option-like first args now forward to ctest.
+- AppStream metainfo homepage/bugtracker pointed at the wrong repository.
+- Export-queue regression (7cb30af): `isExporting`/`exportProgress` were
+  never updated after `m_exportThread.requestExport()` was replaced by
+  `addExportJob()` — the main-window "Export progress" dialog and the
+  export buttons' `enabled` state were permanently dead, and exports of an
+  empty timeline were dropped silently. Both are rewired onto the queue
+  (running-job state, per-job progress) and empty exports emit `failed()`
+  synchronously again.
+- `ShaderEffectSource` in the monitor used the Qt 5 property name
+  `hideSourceItem`; Qt 6 spells it `hideSource` — the monitor crashed QML
+  loading at startup.
+- `ExportQueueView.qml` used `anchors` inside a layout-managed `Text`
+  (undefined behavior); replaced with `Layout.alignment`.
+- Test harness: ctest matched `PASS_REGULAR_EXPRESSION "Totals:"`, which
+  passes any suite that prints a summary even when tests fail — this masked
+  the three regressions above. Non-TSan builds now rely on the Qt Test exit
+  code; TSan builds require a strict "0 failed" Totals line.
+
 - Audio support: audio-only import (MP3/WAV/M4A/OGG play as black video),
   A1 audio bed lane (absolute start, drag-drop attach, Library Audio tab
   attaches bin files), per-clip gain/mute/fades + detach-audio-to-A1,

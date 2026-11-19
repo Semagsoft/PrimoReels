@@ -135,7 +135,18 @@ class TimelineEngine : public QObject {
   Q_INVOKABLE void splitTimelineClip(int index, double offsetSeconds);
   Q_INVOKABLE void previewTimelineClip(int index);
   Q_INVOKABLE void setClipEffect(int index, const QString& effectName);
+  // QML-facing effect state for the GPU preview path. The GPU Monitor binds
+  // its ShaderEffect to these; NOTIFY rides on currentFrameChanged, which
+  // refreshPreview() emits whenever the active effect may have changed.
+  Q_PROPERTY(QString currentEffect READ activeEffect NOTIFY currentFrameChanged)
+  Q_PROPERTY(int currentEffectType READ currentEffectType NOTIFY currentFrameChanged)
+  Q_PROPERTY(QVariantMap currentEffectParams READ activeEffectParams NOTIFY currentFrameChanged)
+  Q_PROPERTY(QVariantList currentEffectParamValues READ currentEffectParamValues
+             NOTIFY currentFrameChanged)
+
   QString activeEffect() const;
+  int currentEffectType() const;
+  QVariantList currentEffectParamValues() const;
   // Single-lock snapshot of frame + effect + params for the render-thread
   // provider, so an effect/param change cannot slip between two copies.
   QImage currentFrameWithEffect(QString* effectOut, QVariantMap* paramsOut = nullptr) const;
@@ -175,8 +186,16 @@ class TimelineEngine : public QObject {
   Q_INVOKABLE bool saveProject(const QString& filePath);
   Q_INVOKABLE bool loadProject(const QString& filePath);
   Q_INVOKABLE void newProject();
-  bool isExporting() const { return m_isExporting; }
-  double exportProgress() const { return m_exportProgress; }
+  bool isExporting() const { return m_exportQueueRunning; }
+  // Progress of the running job; after the queue drains, the terminal
+  // progress of the most recently finished job (1.0 on success); 0.0 when the
+  // queue has never seen a job.
+  double exportProgress() const {
+    if (m_exportQueueIndex >= 0 && m_exportQueueIndex < m_exportQueue.size()) {
+      return m_exportQueue.at(m_exportQueueIndex).progress;
+    }
+    return m_exportQueue.isEmpty() ? 0.0 : m_exportQueue.back().progress;
+  }
   Q_INVOKABLE void exportSequence(const QString& filePath, const QVariantMap& settings = {});
   Q_INVOKABLE void cancelExport();
   // Export queue: add a job to the queue. If the exporter is idle, the job
@@ -369,8 +388,6 @@ class TimelineEngine : public QObject {
   DecoderThread m_bedDecoderThread;
   PreloadThread m_preloadThread;
   ExportThread m_exportThread;
-  bool m_isExporting = false;
-  double m_exportProgress = 0.0;
   // Export queue: jobs waiting to be processed. m_exportQueueIndex points
   // to the currently running job (-1 when idle).
   QList<ExportJob> m_exportQueue;
