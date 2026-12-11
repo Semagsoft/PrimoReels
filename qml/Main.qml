@@ -728,23 +728,13 @@ ApplicationWindow {
         function onWarning(message) { root.flashStatus(message) }
     }
 
-    MessageDialog {
+    AboutDialog {
         id: aboutDialog
-        objectName: "aboutDialog"
-        title: qsTr("About PrimoReels")
-        text: qsTr("PrimoReels - Modern Video Editor\nVersion 0.1.0\n\nBuilt with Qt Quick, C++17 and FFmpeg.")
-        buttons: MessageDialog.Ok
     }
 
-    FileDialog {
+    SaveProjectDialog {
         id: saveProjectDialog
-        objectName: "saveProjectDialog"
-        title: qsTr("Save Project")
-        fileMode: FileDialog.SaveFile
-        defaultSuffix: "reels.json"
-        nameFilters: [qsTr("PrimoReels projects (*.reels.json)"), qsTr("All files (*)")]
-        onAccepted: {
-            var path = selectedFile.toString();
+        onSaveRequested: function(path) {
             if (timelineEngine.saveProject(path)) {
                 currentProjectPath = path;
                 addRecentProject(path);
@@ -762,339 +752,24 @@ ApplicationWindow {
                 }
             }
         }
-        onRejected: {
-            // Keep quit/open/new intent so the user can Discard afterwards
-            // instead of restarting the action.
-        }
     }
 
-    FileDialog {
+    OpenProjectDialog {
         id: openProjectDialog
-        objectName: "openProjectDialog"
-        title: qsTr("Open Project")
-        fileMode: FileDialog.OpenFile
-        nameFilters: [qsTr("PrimoReels projects (*.reels.json)"), qsTr("All files (*)")]
-        onAccepted: root.requestOpen(selectedFile.toString())
+        onOpenRequested: root.requestOpen(path)
     }
 
-    // Export preset dialog: choose container/codec/fps/bitrate, then pick a
-    // destination file. The FileDialog is nested so the settings are in scope
-    // when exportSequence is called.
-    Dialog {
+    ExportDialog {
         id: exportDialog
-        objectName: "exportDialog"
-        title: qsTr("Export Sequence")
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-
-        property var exportSettings
-        Component.onCompleted: {
-            exportSettings = {
-                container: "mp4",
-                videoCodec: "libx264",
-                audioCodec: "aac",
-                fps: 30,
-                videoBitRate: 0,
-                audioBitRate: 128000
-            };
-        }
-
-        onAccepted: exportFileDialog.open()
-
-        ColumnLayout {
-            spacing: 10
-            Layout.fillWidth: true
-
-            Label {
-                text: qsTr("Export preset")
-                color: "#cccccc"
-                font.pointSize: 9
-                Layout.fillWidth: true
-            }
-
-            ComboBox {
-                Layout.fillWidth: true
-                model: [
-                    qsTr("H.264 MP4 (default)"),
-                    qsTr("MPEG-4 MP4"),
-                    qsTr("H.264 MP4 (high bitrate)"),
-                    qsTr("MPEG-4 MP4 (low bitrate)")
-                ]
-                currentIndex: 0
-                Accessible.name: qsTr("Export preset")
-                onActivated: {
-                    switch (index) {
-                        case 0:
-                            exportDialog.exportSettings = {
-                                container: "mp4", videoCodec: "libx264",
-                                audioCodec: "aac", fps: 30,
-                                videoBitRate: 0, audioBitRate: 128000
-                            };
-                            break;
-                        case 1:
-                            exportDialog.exportSettings = {
-                                container: "mp4", videoCodec: "mpeg4",
-                                audioCodec: "aac", fps: 30,
-                                videoBitRate: 0, audioBitRate: 128000
-                            };
-                            break;
-                        case 2:
-                            exportDialog.exportSettings = {
-                                container: "mp4", videoCodec: "libx264",
-                                audioCodec: "aac", fps: 30,
-                                videoBitRate: 10000000, audioBitRate: 192000
-                            };
-                            break;
-                        case 3:
-                            exportDialog.exportSettings = {
-                                container: "mp4", videoCodec: "mpeg4",
-                                audioCodec: "aac", fps: 30,
-                                videoBitRate: 1000000, audioBitRate: 64000
-                            };
-                            break;
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Container")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export container")
-                }
-                ComboBox {
-                    Layout.fillWidth: true
-                    model: [qsTr("MP4"), qsTr("MKV"), qsTr("MOV"), qsTr("WebM"), qsTr("AVI")]
-                    currentIndex: 0
-                    Accessible.name: qsTr("Export container")
-                    onActivated: {
-                        exportDialog.exportSettings.container =
-                            index === 0 ? "mp4" : index === 1 ? "mkv" :
-                            index === 2 ? "mov" : index === 3 ? "webm" : "avi";
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Video codec")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export video codec")
-                }
-                ComboBox {
-                    Layout.fillWidth: true
-                    model: [qsTr("H.264"), qsTr("H.265 / HEVC"), qsTr("MPEG-4")]
-                    currentIndex: 0
-                    Accessible.name: qsTr("Export video codec")
-                    onActivated: {
-                        exportDialog.exportSettings.videoCodec =
-                            index === 0 ? "libx264" : index === 1 ? "libx265" : "mpeg4";
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Frame rate (fps)")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export frame rate")
-                }
-                SpinBox {
-                    Layout.fillWidth: true
-                    from: 1
-                    to: 120
-                    value: exportDialog.exportSettings.fps
-                    Accessible.name: qsTr("Export frame rate")
-                    onValueModified: exportDialog.exportSettings.fps = value
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Rate control mode")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export rate control mode")
-                }
-                ComboBox {
-                    Layout.fillWidth: true
-                    model: [qsTr("Quality (CRF)"), qsTr("Bitrate (CBR)")]
-                    currentIndex: 0
-                    Accessible.name: qsTr("Export rate control mode")
-                    onActivated: {
-                        exportDialog.exportSettings.rateControlMode =
-                            index === 0 ? "crf" : "cbr";
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Two-pass encoding")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export two-pass encoding")
-                    Accessible.description: qsTr("Two-pass encoding analyzes the timeline first, then re-encodes with optimal bitrate allocation. Doubles encode time.")
-                }
-                CheckBox {
-                    Layout.fillWidth: true
-                    Accessible.name: qsTr("Export two-pass encoding")
-                    Accessible.description: qsTr("Two-pass encoding analyzes the timeline first, then re-encodes with optimal bitrate allocation. Doubles encode time.")
-                    checked: exportDialog.exportSettings.twoPass === true
-                    onToggled: exportDialog.exportSettings.twoPass = checked
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Hardware acceleration")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export hardware acceleration")
-                    Accessible.description: qsTr("Use GPU hardware encoders (NVENC, VAAPI, QSV, AMF) for faster export. Falls back to software encoding if unavailable.")
-                }
-                ComboBox {
-                    Layout.fillWidth: true
-                    model: [qsTr("None"), qsTr("Auto"), qsTr("NVENC"), qsTr("VAAPI"), qsTr("QSV"), qsTr("AMF")]
-                    currentIndex: 0
-                    Accessible.name: qsTr("Export hardware acceleration")
-                    Accessible.description: qsTr("Use GPU hardware encoders (NVENC, VAAPI, QSV, AMF) for faster export. Falls back to software encoding if unavailable.")
-                    onActivated: {
-                        exportDialog.exportSettings.hwAccel =
-                            index === 0 ? "none" : index === 1 ? "auto" :
-                            index === 2 ? "nvenc" : index === 3 ? "vaapi" :
-                            index === 4 ? "qsv" : "amf";
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Video bitrate (kbps, 0 = default)")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export video bitrate")
-                }
-                SpinBox {
-                    Layout.fillWidth: true
-                    from: 0
-                    to: 50000
-                    value: exportDialog.exportSettings.videoBitRate / 1000
-                    Accessible.name: qsTr("Export video bitrate")
-                    onValueModified:
-                        exportDialog.exportSettings.videoBitRate = value * 1000
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Label {
-                    text: qsTr("Audio codec")
-                    color: "#cccccc"
-                    font.pointSize: 9
-                    Layout.preferredWidth: 100
-                    Accessible.name: qsTr("Export audio codec")
-                }
-                ComboBox {
-                    Layout.fillWidth: true
-                    model: [qsTr("AAC"), qsTr("MP3"), qsTr("Opus"), qsTr("FLAC"), qsTr("None")]
-                    currentIndex: 0
-                    Accessible.name: qsTr("Export audio codec")
-                    onActivated: {
-                        exportDialog.exportSettings.audioCodec =
-                            index === 0 ? "aac" : index === 1 ? "mp3" :
-                            index === 2 ? "opus" : index === 3 ? "flac" : "";
-                    }
-                }
-            }
-        }
-
-        FileDialog {
-            id: exportFileDialog
-            objectName: "exportFileDialog"
-            title: qsTr("Choose Export Destination")
-            fileMode: FileDialog.SaveFile
-            defaultSuffix: "mp4"
-            nameFilters: [qsTr("MP4 video (*.mp4)"), qsTr("All files (*)")]
-            onAccepted: {
-                var settings = {};
-                for (var key in exportDialog.exportSettings) {
-                    settings[key] = exportDialog.exportSettings[key];
-                }
-                timelineEngine.exportSequence(selectedFile.toString(), settings);
-            }
+        onExportRequested: function(path) {
+            timelineEngine.exportSequence(path, exportDialog.exportSettings);
         }
     }
 
-    Dialog {
+    ExportProgressDialog {
         id: exportProgressDialog
-        objectName: "exportProgressDialog"
-        title: qsTr("Exporting Sequence")
-        modal: true
-        closePolicy: Popup.NoAutoClose
-        anchors.centerIn: parent
-        implicitWidth: 360
-        implicitHeight: 180
-
-        ColumnLayout {
-            spacing: 10
-
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Rendering timeline to MP4…")
-                color: "#ffffff"
-                font.pointSize: 10
-                wrapMode: Text.WordWrap
-            }
-            ProgressBar {
-                Layout.fillWidth: true
-                from: 0
-                to: 1
-                value: timelineEngine.exportProgress
-                Accessible.role: Accessible.ProgressBar
-                Accessible.name: qsTr("Export progress")
-                Accessible.description: qsTr("%1 percent exported").arg(Math.round(timelineEngine.exportProgress * 100))
-            }
-            Button {
-                Layout.alignment: Qt.AlignRight
-                text: qsTr("Cancel")
-                Accessible.name: qsTr("Cancel export")
-                onClicked: timelineEngine.cancelExport()
-            }
-        }
+        progress: timelineEngine.exportProgress
+        onCancelRequested: timelineEngine.cancelExport()
     }
 
     // Export queue dialog: shows all queued jobs with progress and cancel
@@ -1127,123 +802,45 @@ ApplicationWindow {
         }
     }
 
-    Dialog {
+    OptionsDialog {
         id: optionsDialog
-        objectName: "optionsDialog"
-        title: qsTr("Options")
-        modal: true
-        anchors.centerIn: parent
-        implicitWidth: 380
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        // Staged state: edited here, applied to live settings only on OK.
-        property real pendingZoom: 100
-        property string pendingStartupMode: "new"
-        property bool pendingClearRecents: false
-
-        function applyOptions() {
-            timelinePanel.pixelsPerSecond = clampedZoom(pendingZoom);
-            appSettings.startupMode = pendingStartupMode === "last" ? "last" : "new";
-            if (pendingClearRecents) {
-                appSettings.recentProjects = [];
-                appSettings.lastProjectPath = "";
-            }
-        }
-
         onOpened: {
             pendingZoom = timelinePanel.pixelsPerSecond;
             pendingStartupMode = appSettings.startupMode === "last" ? "last" : "new";
             pendingClearRecents = false;
         }
-        onAccepted: applyOptions()
-
-        ColumnLayout {
-            spacing: 10
-
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Timeline zoom")
-                color: "#ffffff"
-                font.pointSize: 10
+        onOptionsApplied: function(zoom, startupMode, clearRecents) {
+            timelinePanel.pixelsPerSecond = clampedZoom(zoom);
+            appSettings.startupMode = startupMode === "last" ? "last" : "new";
+            if (clearRecents) {
+                appSettings.recentProjects = [];
+                appSettings.lastProjectPath = "";
             }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Slider {
-                    Layout.fillWidth: true
-                    from: 10
-                    to: 800
-                    value: optionsDialog.pendingZoom
-                    Accessible.name: qsTr("Timeline zoom")
-                    onMoved: optionsDialog.pendingZoom = value
-                }
-                SpinBox {
-                    from: 10
-                    to: 800
-                    value: Math.round(optionsDialog.pendingZoom)
-                    Accessible.name: qsTr("Timeline zoom value")
-                    // valueModified (not valueChanged): user edits only, so
-                    // binding updates from the slider never write back.
-                    onValueModified: optionsDialog.pendingZoom = value
-                }
-            }
-            Button {
-                Layout.fillWidth: true
-                text: qsTr("Reset Layout to Defaults")
-                Accessible.name: qsTr("Reset layout to defaults")
-                onClicked: {
-                    root.resetLayout();
-                    optionsDialog.pendingZoom = timelinePanel.pixelsPerSecond;
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("On startup")
-                color: "#ffffff"
-                font.pointSize: 10
-            }
-            ComboBox {
-                Layout.fillWidth: true
-                model: [qsTr("New Untitled Project"), qsTr("Load Previous Project")]
-                currentIndex: optionsDialog.pendingStartupMode === "last" ? 1 : 0
-                Accessible.name: qsTr("On startup")
-                // activated (not currentIndexChanged): user choice only, so
-                // staging updates from onOpened never write back.
-                onActivated: optionsDialog.pendingStartupMode = index === 1 ? "last" : "new"
-            }
-            CheckBox {
-                Layout.fillWidth: true
-                text: qsTr("Clear recent projects on OK")
-                checked: optionsDialog.pendingClearRecents
-                Accessible.name: qsTr("Clear recent projects on OK")
-                onToggled: optionsDialog.pendingClearRecents = checked
-            }
+        }
+        onLayoutResetRequested: {
+            root.resetLayout();
+            optionsDialog.pendingZoom = timelinePanel.pixelsPerSecond;
         }
     }
 
-    MessageDialog {
+    UnsavedChangesDialog {
         id: unsavedChangesDialog
-        objectName: "unsavedChangesDialog"
-        title: qsTr("Unsaved Changes")
-        text: qsTr("The project has unsaved changes. Save before continuing?")
-        buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
-        onButtonClicked: function(button, role) {
-            if (button === MessageDialog.Save) {
-                if (currentProjectPath.length > 0) {
-                    if (timelineEngine.saveProject(currentProjectPath)) {
-                        addRecentProject(currentProjectPath);
-                        appSettings.lastProjectPath = currentProjectPath;
-                        unsavedContinue();
-                    }
-                } else {
-                    saveProjectDialog.open();
+        onSaveRequested: function() {
+            if (currentProjectPath.length > 0) {
+                if (timelineEngine.saveProject(currentProjectPath)) {
+                    addRecentProject(currentProjectPath);
+                    appSettings.lastProjectPath = currentProjectPath;
+                    unsavedContinue();
                 }
-            } else if (button === MessageDialog.Discard) {
-                unsavedContinue();
             } else {
-                pendingOpenPath = "";
-                pendingQuit = false;
-                pendingNew = false;
+                saveProjectDialog.open();
             }
+        }
+        onDiscardRequested: unsavedContinue()
+        onCancelled: function() {
+            pendingOpenPath = "";
+            pendingQuit = false;
+            pendingNew = false;
         }
     }
 

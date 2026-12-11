@@ -1,6 +1,13 @@
 <RCC>
     <qresource prefix="/">
         <file>qml/Main.qml</file>
+        <file>qml/AboutDialog.qml</file>
+        <file>qml/SaveProjectDialog.qml</file>
+        <file>qml/OpenProjectDialog.qml</file>
+        <file>qml/ExportDialog.qml</file>
+        <file>qml/ExportProgressDialog.qml</file>
+        <file>qml/OptionsDialog.qml</file>
+        <file>qml/UnsavedChangesDialog.qml</file>
         <file>qml/TimelineView.qml</file>
         <file>qml/SourceMonitorView.qml</file>
         <file>qml/MonitorView.qml</file>
